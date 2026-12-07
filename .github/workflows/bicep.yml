@@ -1,0 +1,93 @@
+name: bicep
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy
+        type: choice
+        options: [dev, prod]
+        default: dev
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  BICEP_VERSION: v0.31.92
+
+jobs:
+  build:
+    name: build & lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Bicep CLI
+        run: |
+          curl -sSLo bicep "https://github.com/Azure/bicep/releases/download/${BICEP_VERSION}/bicep-linux-x64"
+          chmod +x bicep && sudo mv bicep /usr/local/bin/bicep
+          bicep --version
+
+      - name: Build (compile to ARM)
+        run: bicep build main.bicep --outfile main.json
+
+      - name: Lint (warnings fail the build)
+        run: |
+          out=$(bicep lint main.bicep 2>&1 || true)
+          echo "$out"
+          if echo "$out" | grep -qE "Warning|Error"; then exit 1; fi
+
+      - name: Build parameter files
+        run: |
+          for f in params/*.bicepparam; do
+            echo "::group::$f"
+            bicep build-params "$f" --stdout > /dev/null
+            echo "::endgroup::"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm-template
+          path: main.json
+
+  what-if:
+    name: what-if (${{ matrix.environment }})
+    needs: build
+    if: github.event_name == 'pull_request' && vars.AZURE_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        environment: [dev, prod]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: What-if
+        run: |
+          az deployment group what-if \
+            --resource-group "rg-orders-${{ matrix.environment }}" \
+            --template-file main.bicep \
+            --parameters "params/${{ matrix.environment }}.bicepparam"
+
+  deploy:
+    name: deploy (${{ inputs.environment }})
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && vars.AZURE_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy
+        run: ./scripts/deploy.sh "${{ inputs.environment }}"
