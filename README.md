@@ -30,6 +30,7 @@ flowchart LR
 | Least privilege | Web app gets only **Key Vault Secrets User**, scoped to its own vault |
 | Web hardening | HTTPS only, FTPS disabled, TLS 1.2, HTTP/2, health-check path |
 | Zero-downtime releases | `staging` deployment slot created automatically in **prod** |
+| Elastic capacity | **prod** App Service plan autoscales on CPU: +1 instance above 70% (10 min avg), -1 below 30%, between `autoscaleMinInstances` and `autoscaleMaxInstances` |
 | Observability | Workspace-based Application Insights + Log Analytics |
 
 ## Layout
@@ -40,7 +41,7 @@ modules/
   monitoring.bicep         # Log Analytics + App Insights
   keyvault.bicep           # Key Vault + diagnostic settings
   sql.bicep                # SQL server (Entra-only) + database + auditing
-  webapp.bicep             # Plan + Linux web app + optional staging slot
+  webapp.bicep             # Plan + Linux web app + optional staging slot + optional CPU autoscale
   roleAssignment.bicep     # RBAC: web app identity -> Key Vault
 params/{dev,prod}.bicepparam
 scripts/deploy.sh          # what-if + deploy

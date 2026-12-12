@@ -10,6 +10,25 @@ param skuName string
 @description('Create a staging slot for blue/green deployments (Standard tier or above)')
 param enableStagingSlot bool
 
+@description('Attach CPU-based autoscale to the App Service plan (Standard tier or above)')
+param enableAutoscale bool
+
+@description('Fewest instances autoscale keeps running')
+@minValue(1)
+@maxValue(30)
+param autoscaleMinInstances int
+
+@description('Most instances autoscale may add')
+@minValue(1)
+@maxValue(30)
+param autoscaleMaxInstances int
+
+@description('Average CPU % over 10 minutes that adds an instance')
+param scaleOutCpuThreshold int = 70
+
+@description('Average CPU % over 10 minutes that removes an instance')
+param scaleInCpuThreshold int = 30
+
 @description('Python runtime version')
 param pythonVersion string = '3.12'
 
@@ -88,6 +107,67 @@ resource stagingSlot 'Microsoft.Web/sites/slots@2023-12-01' = if (enableStagingS
     serverFarmId: plan.id
     httpsOnly: true
     siteConfig: siteConfig
+  }
+}
+
+// Scale out on sustained CPU pressure (e.g. month-end peaks), scale back in slowly once it drops
+resource autoscale 'Microsoft.Insights/autoscalesettings@2022-10-01' = if (enableAutoscale) {
+  name: '${plan.name}-autoscale'
+  location: location
+  tags: tags
+  properties: {
+    enabled: true
+    targetResourceUri: plan.id
+    profiles: [
+      {
+        name: 'cpu-based'
+        capacity: {
+          minimum: string(autoscaleMinInstances)
+          maximum: string(autoscaleMaxInstances)
+          default: string(autoscaleMinInstances)
+        }
+        rules: [
+          {
+            metricTrigger: {
+              metricName: 'CpuPercentage'
+              metricNamespace: 'microsoft.web/serverfarms'
+              metricResourceUri: plan.id
+              timeGrain: 'PT1M'
+              statistic: 'Average'
+              timeWindow: 'PT10M'
+              timeAggregation: 'Average'
+              operator: 'GreaterThan'
+              threshold: scaleOutCpuThreshold
+            }
+            scaleAction: {
+              direction: 'Increase'
+              type: 'ChangeCount'
+              value: '1'
+              cooldown: 'PT5M'
+            }
+          }
+          {
+            metricTrigger: {
+              metricName: 'CpuPercentage'
+              metricNamespace: 'microsoft.web/serverfarms'
+              metricResourceUri: plan.id
+              timeGrain: 'PT1M'
+              statistic: 'Average'
+              timeWindow: 'PT10M'
+              timeAggregation: 'Average'
+              operator: 'LessThan'
+              threshold: scaleInCpuThreshold
+            }
+            scaleAction: {
+              direction: 'Decrease'
+              type: 'ChangeCount'
+              value: '1'
+              cooldown: 'PT10M'
+            }
+          }
+        ]
+      }
+    ]
   }
 }
 
