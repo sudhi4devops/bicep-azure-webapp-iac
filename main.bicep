@@ -27,6 +27,16 @@ param sqlAdminGroupObjectId string
 @description('Display name of that Entra ID group')
 param sqlAdminGroupName string
 
+@description('Minimum App Service plan instances when autoscale is on (prod only)')
+@minValue(1)
+@maxValue(30)
+param autoscaleMinInstances int = 2
+
+@description('Maximum App Service plan instances when autoscale is on (prod only)')
+@minValue(1)
+@maxValue(30)
+param autoscaleMaxInstances int = 5
+
 @description('Log retention in days')
 param logRetentionDays int
 
@@ -79,6 +89,9 @@ module webApp 'modules/webapp.bicep' = {
     tags: tags
     skuName: appServiceSku
     enableStagingSlot: environment == 'prod'
+    enableAutoscale: environment == 'prod'
+    autoscaleMinInstances: autoscaleMinInstances
+    autoscaleMaxInstances: autoscaleMaxInstances
     appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
     keyVaultUri: keyVault.outputs.uri
     sqlServerFqdn: sql.outputs.serverFqdn
